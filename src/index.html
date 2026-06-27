@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReAct Agent — Wikipedia Tool (Groq)</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #ffffff; --bg2: #f7f7f5; --bg3: #f0efea;
+      --text: #1a1a18; --text2: #5a5a56; --text3: #8a8a84;
+      --border: rgba(0,0,0,0.12); --border2: rgba(0,0,0,0.22);
+      --radius: 10px; --radius-sm: 6px;
+    }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg); color: var(--text); padding: 2rem 1rem; min-height: 100vh; }
+    .container { max-width: 720px; margin: 0 auto; }
+    h1 { font-size: 20px; font-weight: 600; margin-bottom: 4px; }
+    .subtitle { font-size: 13px; color: var(--text2); margin-bottom: 1.5rem; }
+    .api-row { display: flex; gap: 8px; margin-bottom: 1rem; align-items: center; }
+    .api-row label { font-size: 12px; color: var(--text2); white-space: nowrap; }
+    .api-row input { flex: 1; padding: 8px 12px; border: 0.5px solid var(--border2);
+      border-radius: var(--radius-sm); font-size: 13px; font-family: inherit;
+      background: var(--bg); color: var(--text); outline: none; }
+    .api-row input:focus { border-color: #F97316; }
+    .api-link { font-size: 12px; color: #F97316; text-decoration: none; white-space: nowrap; }
+    .api-link:hover { text-decoration: underline; }
+    .model-row { display: flex; gap: 8px; margin-bottom: 1rem; align-items: center; }
+    .model-row label { font-size: 12px; color: var(--text2); white-space: nowrap; }
+    .model-row select { flex: 1; padding: 7px 10px; border: 0.5px solid var(--border2);
+      border-radius: var(--radius-sm); font-size: 13px; font-family: inherit;
+      background: var(--bg); color: var(--text); outline: none; cursor: pointer; }
+    .tabs { display: flex; gap: 4px; border-bottom: 0.5px solid var(--border2); margin-bottom: 1.25rem; }
+    .tab { padding: 6px 14px; font-size: 13px; border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+      cursor: pointer; border: 0.5px solid transparent; color: var(--text2);
+      background: transparent; transition: all .15s; font-family: inherit; }
+    .tab.active { color: var(--text); background: var(--bg);
+      border-color: var(--border2); border-bottom-color: var(--bg); font-weight: 500; }
+    .query-row { display: flex; gap: 8px; margin-bottom: 0.75rem; }
+    .query-row input { flex: 1; padding: 9px 12px; border: 0.5px solid var(--border2);
+      border-radius: var(--radius-sm); font-size: 14px; font-family: inherit;
+      background: var(--bg); color: var(--text); outline: none; transition: border-color .15s; }
+    .query-row input:focus { border-color: #F97316; }
+    .run-btn { padding: 9px 18px; border-radius: var(--radius-sm); border: 0.5px solid var(--border2);
+      background: var(--bg); color: var(--text); font-size: 13px; cursor: pointer;
+      font-family: inherit; font-weight: 500; transition: all .15s; white-space: nowrap; }
+    .run-btn:hover:not(:disabled) { background: var(--bg2); }
+    .run-btn:disabled { opacity: .4; cursor: not-allowed; }
+    .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 1.25rem; }
+    .chip { font-size: 12px; padding: 4px 10px; border-radius: 99px; border: 0.5px solid var(--border);
+      cursor: pointer; color: var(--text2); background: var(--bg2); font-family: inherit; transition: all .15s; }
+    .chip:hover { border-color: #F97316; color: #c2410c; }
+    .trace { display: flex; flex-direction: column; gap: 10px; }
+    .step { border-radius: var(--radius); border: 0.5px solid var(--border2); overflow: hidden;
+      animation: fadeIn .3s ease; }
+    @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+    .step-header { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+      font-size: 12px; font-weight: 500; }
+    .step-body { padding: 10px 12px; font-size: 13px; line-height: 1.65; background: var(--bg); }
+    .step-body pre { font-family: 'SF Mono', 'Fira Code', monospace; font-size: 12px;
+      background: var(--bg2); border-radius: var(--radius-sm); padding: 8px 10px;
+      white-space: pre-wrap; word-break: break-word; color: var(--text2); }
+    .thought-hdr { background: #EEEDFE; color: #3C3489; }
+    .action-hdr  { background: #E1F5EE; color: #085041; }
+    .obs-hdr     { background: #FAEEDA; color: #633806; }
+    .finish-hdr  { background: #EAF3DE; color: #27500A; }
+    .err-hdr     { background: #FCEBEB; color: #501313; }
+    .badge { font-size: 11px; padding: 2px 7px; border-radius: 99px; margin-left: auto; font-weight: 400; }
+    .thought-badge { background: #CECBF6; color: #26215C; }
+    .action-badge  { background: #9FE1CB; color: #04342C; }
+    .obs-badge     { background: #FAC775; color: #412402; }
+    .answer-box { border: 0.5px solid #97C459; border-radius: var(--radius);
+      padding: 1.25rem; background: #EAF3DE; }
+    .answer-label { font-size: 11px; font-weight: 600; color: #3B6D11; margin-bottom: 8px;
+      text-transform: uppercase; letter-spacing: .05em; }
+    .answer-text { font-size: 14px; line-height: 1.7; color: #173404; }
+    .empty { text-align: center; padding: 3rem 1rem; color: var(--text3); }
+    .spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid #fdba74;
+      border-top-color: #F97316; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .running-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+      border-radius: var(--radius); border: 0.5px dashed var(--border2); font-size: 13px;
+      color: var(--text2); animation: fadeIn .3s ease; }
+    .no-bottom-radius { border-radius: var(--radius) var(--radius) 0 0; border-bottom: none; }
+    .no-top-radius    { border-radius: 0 0 var(--radius) var(--radius); border-top: none; }
+    .groq-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px;
+      background: #fff7ed; color: #c2410c; border: 0.5px solid #fdba74;
+      padding: 2px 8px; border-radius: 99px; margin-left: 8px; }
+    /* Prompt tab */
+    .prompt-section { border: 0.5px solid var(--border2); border-radius: var(--radius);
+      margin-bottom: 12px; overflow: hidden; }
+    .prompt-section-hdr { padding: 8px 12px; font-size: 12px; font-weight: 500; }
+    .prompt-code { padding: 10px 12px; font-family: 'SF Mono', 'Fira Code', monospace; font-size: 12px;
+      background: var(--bg2); white-space: pre-wrap; line-height: 1.7; color: var(--text2); }
+    .prompt-note { padding: 8px 12px; font-size: 12px; color: var(--text2); line-height: 1.6;
+      border-top: 0.5px solid var(--border); }
+    .ph1 { background: #EEEDFE; color: #3C3489; }
+    .ph2 { background: #E1F5EE; color: #085041; }
+    .ph3 { background: #FAEEDA; color: #633806; }
+    .ph4 { background: #EAF3DE; color: #27500A; }
+    .ph5 { background: #fff7ed; color: #c2410c; }
+    code { font-family: 'SF Mono', 'Fira Code', monospace; font-size: 11px;
+      background: var(--bg2); padding: 1px 5px; border-radius: 4px; border: 0.5px solid var(--border); }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>⚡ ReAct Agent <span class="groq-badge">🟠 Groq Free API</span></h1>
+  <p class="subtitle">Reasoning + Acting · Wikipedia tool · Free Llama models via Groq</p>
+
+  <div class="api-row">
+    <label>Groq API key</label>
+    <input id="apikey" type="password" placeholder="gsk_..." />
+    <a class="api-link" href="https://console.groq.com/keys" target="_blank">Get free key ↗</a>
+  </div>
+
+  <div class="model-row">
+    <label>Model</label>
+    <select id="modelsel">
+      <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (recommended)</option>
+      <option value="llama-3.1-8b-instant">llama-3.1-8b-instant (fastest)</option>
+      <option value="gemma2-9b-it">gemma2-9b-it</option>
+      <option value="mixtral-8x7b-32768">mixtral-8x7b-32768</option>
+    </select>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('agent',this)">Live agent</button>
+    <button class="tab" onclick="showTab('prompt',this)">Prompt design</button>
+  </div>
+
+  <!-- AGENT TAB -->
+  <div id="tab-agent">
+    <div class="query-row">
+      <input id="qinput" type="text" placeholder="Ask anything factual — e.g. 'Who invented the transistor?'"
+        onkeydown="if(event.key==='Enter')runAgent()" />
+      <button class="run-btn" id="runbtn" onclick="runAgent()">▶ Run</button>
+    </div>
+    <div class="examples">
+      <button class="chip" onclick="setQ(this)">Who invented the World Wide Web?</button>
+      <button class="chip" onclick="setQ(this)">What is the Turing Award?</button>
+      <button class="chip" onclick="setQ(this)">History of Python programming language</button>
+      <button class="chip" onclick="setQ(this)">What is quantum entanglement?</button>
+      <button class="chip" onclick="setQ(this)">Explain transformer neural networks</button>
+    </div>
+    <div id="trace">
+      <div class="empty">
+        <p style="font-size:13px">Paste your Groq API key above, then enter a question and click Run.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- PROMPT TAB -->
+  <div id="tab-prompt" style="display:none">
+    <p style="font-size:13px;color:#5a5a56;margin-bottom:1rem;line-height:1.6">
+      The ReAct system prompt is structured in 5 blocks. Each targets a specific model behavior.
+    </p>
+    <div class="prompt-section">
+      <div class="prompt-section-hdr ph5">1 — Role definition</div>
+      <div class="prompt-code">You are a ReAct (Reasoning + Acting) agent. You answer questions
+by interleaving Thought, Action, and Observation steps —
+reasoning step-by-step before taking actions.</div>
+      <div class="prompt-note">ℹ Sets the agent's identity. "Interleaving" explicitly tells the model to alternate between reasoning and acting.</div>
+    </div>
+    <div class="prompt-section">
+      <div class="prompt-section-hdr ph2">2 — Tool registry</div>
+      <div class="prompt-code">wikipedia_search(query)
+  Searches Wikipedia and returns the title and a paragraph summary.
+
+finish(answer)
+  Returns your final answer. Call only when confident.</div>
+      <div class="prompt-note">ℹ In LangChain this block is auto-generated from the <code>tools=[]</code> parameter. Clear descriptions prevent tool misuse.</div>
+    </div>
+    <div class="prompt-section">
+      <div class="prompt-section-hdr ph1">3 — Output format (critical)</div>
+      <div class="prompt-code">You MUST respond in this EXACT format every single turn:
+
+Thought: &lt;your reasoning&gt;
+Action: &lt;"wikipedia_search" or "finish"&gt;
+Action Input: &lt;the exact string to pass to the tool&gt;</div>
+      <div class="prompt-note">ℹ Using MUST + EXACT makes the response reliably parseable. Action Input is a separate line — deterministic regex extraction.</div>
+    </div>
+    <div class="prompt-section">
+      <div class="prompt-section-hdr ph3">4 — Behavioral rules</div>
+      <div class="prompt-code">1. Always begin with "Thought:" — never skip it.
+2. Use wikipedia_search when you need facts.
+3. If results are irrelevant, refine your query.
+4. Only call finish when confident.
+5. Do NOT make up facts.</div>
+      <div class="prompt-note">ℹ Each rule patches a real failure mode: hallucination (5), premature finish (4), ignoring bad results (3).</div>
+    </div>
+    <div class="prompt-section">
+      <div class="prompt-section-hdr ph4">5 — Format reminder (end of prompt)</div>
+      <div class="prompt-code">Every response must have exactly:
+  Thought: ...  /  Action: ...  /  Action Input: ...
+No preamble. No other text.</div>
+      <div class="prompt-note">ℹ Repeating the format at the END exploits recency bias — LLMs weight the last instruction more heavily.</div>
+    </div>
+    <p style="font-size:12px;color:#8a8a84;padding-top:8px;border-top:0.5px solid rgba(0,0,0,0.1)">
+      <strong style="font-weight:500;color:#1a1a18">LangChain equivalent:</strong>
+      <code>create_react_agent(llm, tools=[WikipediaQueryRun(...)], prompt=hub.pull("hwchase17/react"))</code>
+    </p>
+  </div>
+</div>
+
+<script>
+const SYSTEM_PROMPT = `You are a ReAct (Reasoning + Acting) agent. You answer questions by interleaving Thought, Action, and Observation steps — reasoning step-by-step before taking actions.
+
+## Available tools
+
+wikipedia_search(query)
+  Searches Wikipedia and returns the title and a paragraph summary of the most relevant article.
+  Use this when you need factual information, dates, definitions, or background knowledge.
+
+finish(answer)
+  Returns your final answer. Call this only when you have enough information to answer confidently.
+
+## Response format
+
+You MUST respond in this EXACT format every single turn — no deviation:
+
+Thought: <your reasoning about what you know, what you need, and why>
+Action: <either "wikipedia_search" or "finish">
+Action Input: <the exact string to pass to the tool>
+
+## Rules
+1. Always begin with "Thought:" — never skip it.
+2. Use wikipedia_search when you need facts. Search multiple times if needed.
+3. If results are irrelevant, refine your query.
+4. Only call finish when you are confident.
+5. Do NOT make up facts.
+
+## Format reminder
+Every response must have exactly three lines:
+  Thought: ...  /  Action: ...  /  Action Input: ...
+No preamble. No other text.`;
+
+let running = false;
+
+function showTab(name, el) {
+  document.getElementById('tab-agent').style.display = name === 'agent' ? '' : 'none';
+  document.getElementById('tab-prompt').style.display = name === 'prompt' ? '' : 'none';
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+}
+
+function setQ(el) { document.getElementById('qinput').value = el.textContent; }
+
+function esc(s) {
+  return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>');
+}
+
+function parseStep(text) {
+  const tM = text.match(/Thought:\s*([\s\S]+?)(?=\nAction:)/);
+  const aM = text.match(/Action:\s*([^\n]+)/);
+  const iM = text.match(/Action Input:\s*([\s\S]+?)$/);
+  return {
+    thought: tM?.[1]?.trim() || '',
+    action: (aM?.[1]?.trim() || '').toLowerCase(),
+    actionInput: iM?.[1]?.trim() || ''
+  };
+}
+
+async function searchWikipedia(query) {
+  try {
+    const sr = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&origin=*&srlimit=1`
+    );
+    const sd = await sr.json();
+    if (!sd.query?.search?.length) return 'No results found for: ' + query;
+    const title = sd.query.search[0].title;
+    const sum = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
+    const s = await sum.json();
+    const extract = (s.extract || s.description || 'No summary.').slice(0, 1200);
+    return `Title: ${s.title}\nSummary: ${extract}`;
+  } catch (e) {
+    return 'Wikipedia search error: ' + e.message;
+  }
+}
+
+function addStep(html) {
+  const t = document.getElementById('trace');
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  if (t.querySelector('.empty')) t.innerHTML = '';
+  t.appendChild(div.firstElementChild || div);
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+}
+
+function setRunning(v) {
+  running = v;
+  const btn = document.getElementById('runbtn');
+  btn.disabled = v;
+  btn.textContent = v ? '⏳ Running…' : '▶ Run';
+}
+
+async function callGroq(messages) {
+  const key = document.getElementById('apikey').value.trim();
+  if (!key) throw new Error('Please enter your Groq API key above.');
+  const model = document.getElementById('modelsel').value;
+
+  const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${key}`
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        ...messages
+      ],
+      max_tokens: 1000,
+      temperature: 0
+    })
+  });
+  const data = await resp.json();
+  if (data.error) throw new Error(data.error.message);
+  return data.choices?.[0]?.message?.content || '';
+}
+
+async function runAgent() {
+  if (running) return;
+  const q = document.getElementById('qinput').value.trim();
+  if (!q) return;
+  document.getElementById('trace').innerHTML = '';
+  setRunning(true);
+
+  const messages = [{ role: 'user', content: q }];
+  const MAX = 7;
+
+  try {
+    for (let i = 0; i < MAX; i++) {
+      const loaderId = 'loader-' + i;
+      addStep(`<div class="running-row" id="${loaderId}"><span class="spinner"></span><span>${i === 0 ? 'Starting reasoning loop…' : 'Thinking…'}</span></div>`);
+
+      const raw = await callGroq(messages);
+      document.getElementById(loaderId)?.remove();
+      messages.push({ role: 'assistant', content: raw });
+
+      const p = parseStep(raw);
+
+      if (p.action.includes('finish')) {
+        addStep(`
+          <div class="step no-bottom-radius" style="background:#EAF3DE">
+            <div class="step-header finish-hdr">🧠 Final thought</div>
+            <div class="step-body">${esc(p.thought)}</div>
+          </div>
+          <div class="answer-box" style="border-radius:0 0 10px 10px">
+            <div class="answer-label">✓ Final answer</div>
+            <div class="answer-text">${esc(p.actionInput)}</div>
+          </div>`);
+        break;
+      }
+
+      addStep(`
+        <div class="step no-bottom-radius">
+          <div class="step-header thought-hdr">🧠 Thought <span class="badge thought-badge">step ${i+1}</span></div>
+          <div class="step-body">${esc(p.thought)}</div>
+        </div>
+        <div class="step no-top-radius">
+          <div class="step-header action-hdr">🔍 Action <span style="font-family:monospace;font-size:11px;background:#9FE1CB;color:#04342C;padding:2px 7px;border-radius:99px;margin-left:4px">wikipedia_search</span></div>
+          <div class="step-body"><pre>${esc(p.actionInput)}</pre></div>
+        </div>`);
+
+      const obsLoaderId = 'obsloader-' + i;
+      addStep(`<div class="running-row" id="${obsLoaderId}"><span class="spinner"></span><span>Fetching Wikipedia…</span></div>`);
+      const obs = await searchWikipedia(p.actionInput);
+      document.getElementById(obsLoaderId)?.remove();
+
+      const lines = obs.split('\n');
+      addStep(`
+        <div class="step">
+          <div class="step-header obs-hdr">📖 Observation <span class="badge obs-badge">Wikipedia</span></div>
+          <div class="step-body">
+            <div style="font-size:12px;font-weight:500;color:#633806;margin-bottom:4px">${esc(lines[0])}</div>
+            <div style="font-size:13px;line-height:1.65">${esc(lines.slice(1).join('\n').trim().slice(0,500))}</div>
+          </div>
+        </div>`);
+
+      messages.push({ role: 'user', content: 'Observation: ' + obs });
+    }
+  } catch (e) {
+    addStep(`<div class="step"><div class="step-header err-hdr">⚠ Error</div><div class="step-body" style="color:#A32D2D">${esc(e.message)}</div></div>`);
+  }
+  setRunning(false);
+}
+</script>
+</body>
+</html>
